@@ -6,6 +6,8 @@ Une API REST simple de gestion de taches qui demontre :
 - L'utilisation de **Doctrine ORM** (mapping objet-relationnel)
 - L'ecriture de **requetes SQL brutes** (Raw SQL) pour le jury BTS
 - La creation d'une **API REST** avec Symfony
+- L'**authentification JWT** (JSON Web Token)
+- La gestion des **roles** (ROLE_USER, ROLE_ADMIN)
 
 ## Prerequis
 
@@ -59,14 +61,24 @@ L'API est accessible sur `http://localhost:8000/api/tasks`
 
 ## Endpoints API
 
-| Methode | URL | Description |
-|---------|-----|-------------|
-| GET | `/api/tasks` | Liste toutes les taches |
-| GET | `/api/tasks/{id}` | Recupere une tache |
-| POST | `/api/tasks` | Cree une tache |
-| PUT | `/api/tasks/{id}` | Modifie une tache |
-| DELETE | `/api/tasks/{id}` | Supprime une tache |
-| GET | `/api/tasks/stats` | Statistiques |
+### Authentification
+
+| Methode | URL | Description | Acces |
+|---------|-----|-------------|-------|
+| POST | `/api/register` | Inscription | Public |
+| POST | `/api/login` | Connexion (retourne token JWT) | Public |
+| GET | `/api/me` | Infos utilisateur connecte | Authentifie |
+
+### Taches
+
+| Methode | URL | Description | Acces |
+|---------|-----|-------------|-------|
+| GET | `/api/tasks` | Liste toutes les taches | Public |
+| GET | `/api/tasks/{id}` | Recupere une tache | Public |
+| POST | `/api/tasks` | Cree une tache | Public |
+| PUT | `/api/tasks/{id}` | Modifie une tache | Public |
+| DELETE | `/api/tasks/{id}` | Supprime une tache | **ROLE_ADMIN** |
+| GET | `/api/tasks/stats` | Statistiques | Public |
 
 ### Version Raw SQL (pour le jury BTS)
 
@@ -78,46 +90,66 @@ Les memes endpoints avec `/raw` utilisent des requetes SQL ecrites a la main :
 | GET | `/api/tasks/raw/{id}` | SELECT WHERE |
 | POST | `/api/tasks/raw` | INSERT |
 | PUT | `/api/tasks/raw/{id}` | UPDATE |
-| DELETE | `/api/tasks/raw/{id}` | DELETE |
+| DELETE | `/api/tasks/raw/{id}` | DELETE (ROLE_ADMIN) |
+
+## Utilisateurs de test
+
+Les fixtures creent les utilisateurs suivants :
+
+| Email | Mot de passe | Role |
+|-------|--------------|------|
+| admin@example.com | admin123 | ROLE_ADMIN |
+| user@example.com | user123 | ROLE_USER |
+| marie@example.com | marie123 | ROLE_USER |
 
 ## Structure du projet
 
 ```
 src/
 ├── Controller/
+│   ├── SecurityController.php  # Authentification (register, login)
 │   └── TaskController.php      # Endpoints API REST
 ├── DataFixtures/
-│   └── TaskFixtures.php        # Donnees de test
+│   ├── TaskFixtures.php        # Donnees de test (taches)
+│   └── UserFixtures.php        # Donnees de test (utilisateurs)
 ├── Entity/
-│   └── Task.php                # Entite Doctrine
+│   ├── Task.php                # Entite Tache
+│   └── User.php                # Entite Utilisateur
 └── Repository/
-    └── TaskRepository.php      # Acces BDD (ORM + Raw SQL)
+    ├── TaskRepository.php      # Acces BDD (ORM + Raw SQL)
+    └── UserRepository.php      # Acces BDD utilisateurs
 ```
 
 ## Exemples de requetes
 
-### Lister les taches
+### Inscription
+```bash
+curl -X POST http://localhost:8000/api/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "test@example.com", "password": "motdepasse"}'
+```
+
+### Connexion (obtenir un token JWT)
+```bash
+curl -X POST http://localhost:8000/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "admin@example.com", "password": "admin123"}'
+```
+
+Reponse :
+```json
+{"token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9..."}
+```
+
+### Lister les taches (public)
 ```bash
 curl http://localhost:8000/api/tasks
 ```
 
-### Creer une tache
+### Supprimer une tache (admin uniquement)
 ```bash
-curl -X POST http://localhost:8000/api/tasks \
-  -H "Content-Type: application/json" \
-  -d '{"title": "Ma tache", "description": "Description"}'
-```
-
-### Modifier une tache
-```bash
-curl -X PUT http://localhost:8000/api/tasks/1 \
-  -H "Content-Type: application/json" \
-  -d '{"status": "completed"}'
-```
-
-### Supprimer une tache
-```bash
-curl -X DELETE http://localhost:8000/api/tasks/1
+curl -X DELETE http://localhost:8000/api/tasks/1 \
+  -H "Authorization: Bearer <VOTRE_TOKEN_JWT>"
 ```
 
 ## Points cles pour le jury BTS
@@ -172,6 +204,24 @@ class TaskController extends AbstractController
 }
 ```
 
+### 4. Authentification JWT (SecurityController.php)
+
+```php
+// Hashage du mot de passe (TRES IMPORTANT !)
+$hashedPassword = $this->passwordHasher->hashPassword($user, $password);
+$user->setPassword($hashedPassword);
+
+// Recuperer l'utilisateur connecte via le token JWT
+$user = $this->getUser();
+```
+
+### 5. Protection par role (security.yaml)
+
+```yaml
+access_control:
+    - { path: ^/api/tasks/\d+$, methods: [DELETE], roles: ROLE_ADMIN }
+```
+
 ## Documentation
 
 Voir `docs/API_DOCUMENTATION.md` pour la documentation complete.
@@ -180,6 +230,7 @@ Voir `docs/API_DOCUMENTATION.md` pour la documentation complete.
 
 - Symfony 7.4
 - Doctrine ORM 3.x
+- LexikJWTAuthenticationBundle (JWT)
 - PHP 8.2+
 - MySQL 8.0
 

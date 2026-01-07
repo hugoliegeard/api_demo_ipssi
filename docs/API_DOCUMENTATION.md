@@ -2,9 +2,11 @@
 
 ## Introduction
 
-Cette API REST permet de gerer des taches (tasks). Elle propose deux versions de chaque endpoint :
+Cette API REST permet de gerer des taches (tasks). Elle propose :
 - **Version standard** : utilise Doctrine ORM (objets PHP)
 - **Version Raw SQL** : utilise des requetes SQL brutes (pour demontrer vos competences SQL au jury)
+- **Authentification JWT** : securisation de l'API avec tokens
+- **Gestion des roles** : ROLE_USER et ROLE_ADMIN
 
 ## Configuration
 
@@ -39,7 +41,100 @@ php bin/console doctrine:fixtures:load
 > **Note** : La commande `doctrine:fixtures:load` demande confirmation car elle SUPPRIME
 > toutes les donnees existantes. Pour ajouter sans supprimer : `--append`
 
-## Endpoints API
+## Authentification JWT
+
+### Qu'est-ce que JWT ?
+
+JWT (JSON Web Token) est un standard pour securiser les API REST.
+Le principe :
+1. L'utilisateur se connecte avec email/password
+2. Le serveur retourne un **token** (chaine de caracteres)
+3. L'utilisateur envoie ce token dans chaque requete protegee
+4. Le serveur verifie le token et autorise (ou refuse) l'acces
+
+### Utilisateurs de test
+
+| Email | Mot de passe | Role | Droits |
+|-------|--------------|------|--------|
+| admin@example.com | admin123 | ROLE_ADMIN | Tout (y compris DELETE) |
+| user@example.com | user123 | ROLE_USER | Lecture/Ecriture |
+| marie@example.com | marie123 | ROLE_USER | Lecture/Ecriture |
+
+---
+
+### POST /api/register - Inscription
+
+**Body JSON :**
+```json
+{
+    "email": "nouveau@example.com",
+    "password": "motdepasse123"
+}
+```
+
+**Exemple :**
+```bash
+curl -X POST http://localhost:8000/api/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "test@test.com", "password": "test123"}'
+```
+
+---
+
+### POST /api/login - Connexion
+
+**Body JSON :**
+```json
+{
+    "email": "admin@example.com",
+    "password": "admin123"
+}
+```
+
+**Exemple :**
+```bash
+curl -X POST http://localhost:8000/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "admin@example.com", "password": "admin123"}'
+```
+
+**Reponse :**
+```json
+{
+    "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9..."
+}
+```
+
+---
+
+### GET /api/me - Utilisateur connecte
+
+**Headers requis :**
+```
+Authorization: Bearer <votre_token_jwt>
+```
+
+**Exemple :**
+```bash
+curl http://localhost:8000/api/me \
+  -H "Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9..."
+```
+
+---
+
+### Regles d'acces
+
+| Endpoint | Methode | Acces requis |
+|----------|---------|--------------|
+| /api/register | POST | Public |
+| /api/login | POST | Public |
+| /api/me | GET | Authentifie |
+| /api/tasks | GET | Public |
+| /api/tasks/{id} | DELETE | **ROLE_ADMIN** |
+
+---
+
+## Endpoints API - Taches
 
 ### Base URL
 ```
@@ -213,7 +308,10 @@ Retourne des statistiques sur les taches (utilise SQL avec GROUP BY).
 | 200  | Succes |
 | 201  | Ressource creee |
 | 400  | Requete invalide (donnees manquantes ou incorrectes) |
+| 401  | Non authentifie (token manquant ou invalide) |
+| 403  | Acces refuse (role insuffisant) |
 | 404  | Ressource non trouvee |
+| 409  | Conflit (email deja utilise) |
 | 500  | Erreur serveur |
 
 ---
@@ -241,20 +339,27 @@ Retourne des statistiques sur les taches (utilise SQL avec GROUP BY).
 ```
 src/
 ├── Controller/
-│   └── TaskController.php    # Endpoints API REST
+│   ├── SecurityController.php  # Authentification (register, login)
+│   └── TaskController.php      # Endpoints API REST taches
 ├── DataFixtures/
-│   └── TaskFixtures.php      # Donnees de test
+│   ├── TaskFixtures.php        # Donnees de test (taches)
+│   └── UserFixtures.php        # Donnees de test (utilisateurs)
 ├── Entity/
-│   └── Task.php              # Entite Doctrine (mapping BDD)
+│   ├── Task.php                # Entite Tache
+│   └── User.php                # Entite Utilisateur
 └── Repository/
-    └── TaskRepository.php    # Methodes d'acces aux donnees
+    ├── TaskRepository.php      # Acces BDD (ORM + Raw SQL)
+    └── UserRepository.php      # Acces BDD utilisateurs
+
+config/
+├── jwt/                        # Cles JWT (private.pem, public.pem)
+└── packages/
+    └── security.yaml           # Configuration securite et firewalls
 
 docs/
-├── database.sql              # Script SQL manuel
-└── API_DOCUMENTATION.md      # Cette documentation
-
-migrations/
-└── Version20250107000000.php # Migration Doctrine
+├── database.sql                # Script SQL manuel
+├── API_DOCUMENTATION.md        # Cette documentation
+└── GUIDE_INSTALLATION.md       # Guide complet etape par etape
 ```
 
 ---
@@ -316,3 +421,13 @@ Contient DEUX types de methodes :
 - Chargement de donnees de test
 - Utilisation de `persist()` et `flush()`
 - Pattern de creation d'entites en boucle
+
+### 5. Authentification JWT (SecurityController.php)
+- Hashage securise : `$this->passwordHasher->hashPassword($user, $password)`
+- Recuperation utilisateur connecte : `$this->getUser()`
+- Token JWT dans le header : `Authorization: Bearer <token>`
+
+### 6. Securite (security.yaml)
+- Firewalls : `login`, `register`, `api`
+- Regles `access_control` par role
+- Protection des routes sensibles (DELETE = ROLE_ADMIN)
